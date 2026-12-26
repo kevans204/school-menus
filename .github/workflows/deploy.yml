@@ -32,6 +32,36 @@ jobs:
           mkdir -p _site
           my-school-menus --district 3660 --site "$SITE_ID" --meal lunch -o _site/lunch.ics
 
+      - name: Trim menu to first two lunch entrees
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          import icalendar
+
+          path = Path("_site/lunch.ics")
+          cal = icalendar.Calendar.from_ical(path.read_bytes())
+
+          for event in cal.walk("VEVENT"):
+              desc = str(event.get("DESCRIPTION", "")).replace("\r\n", "\n")
+              blocks = [b.strip() for b in desc.split("\n\n") if b.strip()]
+
+              entree_block = next(
+                  (b for b in blocks if b.splitlines()[0].strip().lower() == "lunch entree:"),
+                  None,
+              )
+              if entree_block:
+                  lines = entree_block.splitlines()[:3]  # header + first 2 entries
+                  event["DESCRIPTION"] = "\n".join(lines)
+
+                  entrees = [line.strip() for line in lines[1:] if line.strip()]
+                  current_summary = str(event.get("SUMMARY", ""))
+                  prefix = current_summary.split(":", 1)[0].strip()
+                  if prefix and entrees:
+                      event["SUMMARY"] = f"{prefix}: {' or '.join(entrees)}"
+
+          path.write_bytes(cal.to_ical())
+          EOF
+
       - name: Create landing page
         run: |
           cat << 'EOF' > _site/index.html
