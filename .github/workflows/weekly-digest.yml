@@ -33,6 +33,7 @@ jobs:
           TEST_DATE: ${{ inputs.test_date }}
         run: |
           python - <<'EOF'
+          import html
           import json
           import os
           import urllib.request
@@ -60,7 +61,11 @@ jobs:
               if monday <= event_date <= friday:
                   summary = str(event.get("SUMMARY", ""))
                   menu_text = summary.split(":", 1)[1].strip() if ":" in summary else summary
-                  entries.append((event_date, f"{event_date.strftime('%A, %m-%d')}: {menu_text}"))
+                  desc = str(event.get("DESCRIPTION", "")).replace("\r\n", "\n")
+                  items = [line.strip() for line in desc.splitlines()[1:] if line.strip()]
+                  if not items:
+                      items = [part.strip() for part in menu_text.split(" or ") if part.strip()]
+                  entries.append((event_date, menu_text, items))
 
           entries.sort(key=lambda item: item[0])
 
@@ -68,22 +73,62 @@ jobs:
               print(f"No lunch menu entries found for {monday} to {friday}; skipping email.")
               raise SystemExit(0)
 
-          body_lines = [
-              f"Upcoming School Lunch Menu ({monday.strftime('%m-%d')} to {friday.strftime('%m-%d')}):",
-              "",
-              *[line for _, line in entries],
-              "",
-              "Calendar: https://lunchmenu.kurtable.com/lunch.ics",
+          # Plain-text version (blank line between each day)
+          text_entries = [
+              f"{event_date.strftime('%A, %m-%d')}: {menu_text}"
+              for event_date, menu_text, _ in entries
           ]
-          body = "\n".join(body_lines)
-          print(body)
+          text_body = (
+              f"Upcoming School Lunch Menu ({monday.strftime('%m-%d')} to {friday.strftime('%m-%d')}):\n\n"
+              + "\n\n".join(text_entries)
+              + "\n\nCalendar: https://lunchmenu.kurtable.com/"
+          )
+          print(text_body)
+
+          # HTML version
+          rows_html = []
+          for idx, (event_date, _, items) in enumerate(entries):
+              border = "border-bottom:1px solid #e5e7eb;" if idx < len(entries) - 1 else ""
+              day_label = html.escape(event_date.strftime("%A, %m-%d"))
+              options_html = "<br />".join(
+                  f'<span style="color:#374151;">{html.escape(item)}</span>'
+                  for item in items
+              )
+              rows_html.append(
+                  f'<tr><td style="padding:14px 20px;{border}">'
+                  f'<div style="font-size:14px;font-weight:700;color:#111827;margin-bottom:4px;">{day_label}</div>'
+                  f'<div style="font-size:14px;line-height:1.5;">{options_html}</div>'
+                  f'</td></tr>'
+              )
+
+          date_range = html.escape(f"{monday.strftime('%b %-d')} – {friday.strftime('%b %-d')}")
+          html_body = f"""<!doctype html>
+          <html lang="en">
+            <body style="margin:0;padding:24px 12px;background:#f3f4f6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">
+                <tr>
+                  <td style="background:#2563eb;color:#ffffff;padding:18px 20px;">
+                    <div style="font-size:18px;font-weight:700;">School Lunch Menu</div>
+                    <div style="font-size:13px;opacity:0.9;margin-top:2px;">{date_range}</div>
+                  </td>
+                </tr>
+                {''.join(rows_html)}
+                <tr>
+                  <td style="background:#f9fafb;padding:12px 20px;border-top:1px solid #e5e7eb;font-size:12px;color:#6b7280;">
+                    <a href="https://lunchmenu.kurtable.com/" style="color:#2563eb;text-decoration:none;font-weight:600;">Subscribe to the calendar</a>
+                  </td>
+                </tr>
+              </table>
+            </body>
+          </html>"""
 
           recipients = [addr.strip() for addr in os.environ["DIGEST_TO"].split(",") if addr.strip()]
           payload = {
               "to": recipients,
               "sender": f"School Lunch Menu <{os.environ['DIGEST_FROM']}>",
               "subject": f"School Lunch Menu: Week of {monday.strftime('%m-%d')}",
-              "text_body": body,
+              "text_body": text_body,
+              "html_body": html_body,
           }
 
           req = urllib.request.Request(
