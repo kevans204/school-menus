@@ -4,7 +4,12 @@ on:
   schedule:
     # Sundays at 13:00 UTC (8:00 AM EST / 9:00 AM EDT)
     - cron: "0 13 * * 0"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      test_date:
+        description: "Optional YYYY-MM-DD to simulate (leave blank for real date)"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -25,6 +30,7 @@ jobs:
           SMTP2GO_API_KEY: ${{ secrets.SMTP2GO_API_KEY }}
           DIGEST_FROM: ${{ secrets.DIGEST_FROM }}
           DIGEST_TO: ${{ secrets.DIGEST_TO }}
+          TEST_DATE: ${{ inputs.test_date }}
         run: |
           python - <<'EOF'
           import json
@@ -35,8 +41,9 @@ jobs:
 
           ICS_URL = "https://lunchmenu.kurtable.com/lunch.ics"
 
-          # Calculate upcoming Monday–Friday relative to today (Sunday on cron)
-          today = date.today()
+          # Use test_date if entered manually; otherwise use today (Sunday on cron)
+          test_date = os.environ.get("TEST_DATE", "").strip()
+          today = date.fromisoformat(test_date) if test_date else date.today()
           days_until_monday = (7 - today.weekday()) % 7
           if days_until_monday == 0 and today.weekday() != 0:
               days_until_monday = 7
