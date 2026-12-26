@@ -1,0 +1,106 @@
+name: Weekly lunch digest email
+
+on:
+  schedule:
+    # Sundays at 13:00 UTC (8:00 AM EST / 9:00 AM EDT)
+    - cron: "0 13 * * 0"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  send-digest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install icalendar
+        run: pip install --quiet icalendar
+
+      - name: Fetch upcoming week and send email
+        env:
+          SMTP2GO_API_KEY: ${{ secrets.SMTP2GO_API_KEY }}
+          DIGEST_FROM: ${{ secrets.DIGEST_FROM }}
+          DIGEST_TO: ${{ secrets.DIGEST_TO }}
+        run: |
+          python - <<'EOF'
+          import json
+          import os
+          import urllib.request
+          from datetime import date, timedelta
+          import icalendar
+
+          ICS_URL = "https://lunchmenu.kurtable.com/lunch.ics"
+
+          # Calculate upcoming Monday–Friday relative to today (Sunday on cron)
+          today = date.today()
+          days_until_monday = (7 - today.weekday()) % 7
+          if days_until_monday == 0 and today.weekday() != 0:
+              days_until_monday = 7
+          monday = today + timedelta(days=days_until_monday)
+          friday = monday + timedelta(days=4)
+
+          with urllib.request.urlopen(ICS_URL, timeout=30) as resp:
+              cal = icalendar.Calendar.from_ical(resp.read())
+
+          entries = []
+          for event in cal.walk("VEVENT"):
+              dt = event.get("DTSTART").dt
+              event_date = dt.date() if hasattr(dt, "date") else dt
+              if monday <= event_date <= friday:
+                  summary = str(event.get("SUMMARY", ""))
+                  menu_text = summary.split(":", 1)[1].strip() if ":" in summary else summary
+                  entries.append((event_date, f"{event_date.strftime('%A, %m-%d')}: {menu_text}"))
+
+          entries.sort(key=lambda item: item[0])
+
+          if not entries:
+              print(f"No lunch menu entries found for {monday} to {friday}; skipping email.")
+              raise SystemExit(0)
+
+          body_lines = [
+              f"Upcoming School Lunch Menu ({monday.strftime('%m-%d')} to {friday.strftime('%m-%d')}):",
+              "",
+              *[line for _, line in entries],
+              "",
+              "Calendar: https://lunchmenu.kurtable.com/lunch.ics",
+          ]
+          body = "\n".join(body_lines)
+          print(body)
+
+          recipients = [addr.strip() for addr in os.environ["DIGEST_TO"].split(",") if addr.strip()]
+          payload = {
+              "to": recipients,
+              "sender": f"School Lunch Menu <{os.environ['DIGEST_FROM']}>",
+              "subject": f"School Lunch Menu: Week of {monday.strftime('%m-%d')}",
+              "text_body": body,
+          }
+
+          req = urllib.request.Request(
+              "https://api.smtp2go.com/v3/email/send",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "X-Smtp2go-Api-Key": os.environ["SMTP2GO_API_KEY"],
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              result = json.loads(resp.read().decode("utf-8"))
+              print("SMTP2Go response:", json.dumps(result))
+          EOF
+
+  # Keeps GitHub from disabling the scheduled workflow after 60 days without commits
+  keepalive:
+    needs: send-digest
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/weekly-digest.yml/enable"
