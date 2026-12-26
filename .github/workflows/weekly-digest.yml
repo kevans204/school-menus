@@ -82,6 +82,7 @@ jobs:
               f"Upcoming School Lunch Menu ({monday.strftime('%m-%d')} to {friday.strftime('%m-%d')}):\n\n"
               + "\n\n".join(text_entries)
               + "\n\nCalendar: https://lunchmenu.kurtable.com/"
+              + "\nSent every Sunday morning from kurtable.com"
           )
           print(text_body)
 
@@ -90,14 +91,15 @@ jobs:
           for idx, (event_date, _, items) in enumerate(entries):
               border = "border-bottom:1px solid #e5e7eb;" if idx < len(entries) - 1 else ""
               day_label = html.escape(event_date.strftime("%A, %m-%d"))
-              options_html = "<br />".join(
-                  f'<span style="color:#374151;">{html.escape(item)}</span>'
+              or_divider = '<div style="font-size:12px;color:#6b7280;font-style:italic;margin:2px 0;">or</div>'
+              options_html = or_divider.join(
+                  f'<div style="color:#374151;">{html.escape(item)}</div>'
                   for item in items
               )
               rows_html.append(
                   f'<tr><td style="padding:14px 20px;{border}">'
                   f'<div style="font-size:14px;font-weight:700;color:#111827;margin-bottom:4px;">{day_label}</div>'
-                  f'<div style="font-size:14px;line-height:1.5;">{options_html}</div>'
+                  f'<div style="font-size:14px;line-height:1.45;">{options_html}</div>'
                   f'</td></tr>'
               )
 
@@ -119,6 +121,9 @@ jobs:
                   </td>
                 </tr>
               </table>
+              <div style="max-width:520px;margin:12px auto 0;text-align:center;font-size:11px;color:#9ca3af;">
+                Sent every Sunday morning from kurtable.com
+              </div>
             </body>
           </html>"""
 
